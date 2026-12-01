@@ -1,0 +1,131 @@
+name: Build Custom Turnip (Peridot / Adreno 735)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mesa_tag:
+        description: 'Mesa git tag or branch'
+        required: true
+        default: 'mesa-26.3.1'
+      ndk_version:
+        description: 'Android NDK version'
+        required: true
+        default: 'r27c'
+
+jobs:
+  build-turnip:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            meson ninja-build python3-mako python3-yaml python3-packaging \
+            glslang-tools bison flex pkg-config zip unzip patchelf \
+            curl ca-certificates git
+
+      - name: Download Android NDK ${{ inputs.ndk_version || 'r27c' }}
+        run: |
+          NDK_VER="${{ inputs.ndk_version || 'r27c' }}"
+          curl -fsSL -o ndk.zip "https://dl.google.com/android/repository/android-ndk-${NDK_VER}-linux.zip"
+          unzip -q ndk.zip -d "${{ runner.temp }}"
+          rm -f ndk.zip
+          echo "ANDROID_NDK_HOME=${{ runner.temp }}/android-ndk-${NDK_VER}" >> "$GITHUB_ENV"
+
+      - name: Clone Mesa (${{ inputs.mesa_tag || 'mesa-26.3.1' }})
+        run: |
+          MESA_TAG="${{ inputs.mesa_tag || 'mesa-26.3.1' }}"
+          git clone --depth=1 --branch "${MESA_TAG}" https://gitlab.freedesktop.org/mesa/mesa.git mesa
+          cd mesa
+          echo "MESA_HASH=$(git rev-parse --short=10 HEAD)" >> "$GITHUB_ENV"
+
+      - name: Create Meson Android cross file (SM8635 / Peridot)
+        run: |
+          TOOLCHAIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cat > android-aarch64.ini <<EOF
+          [binaries]
+          ar = '${TOOLCHAIN}/llvm-ar'
+          c = ['ccache', '${TOOLCHAIN}/aarch64-linux-android34-clang']
+          cpp = ['ccache', '${TOOLCHAIN}/aarch64-linux-android34-clang++']
+          c_ld = 'lld'
+          cpp_ld = 'lld'
+          strip = '${TOOLCHAIN}/llvm-strip'
+          pkg-config = '/usr/bin/pkg-config'
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+
+          [built-in options]
+          c_args = ['-O3', '-march=armv8.2-a+dotprod+fp16', '-mtune=cortex-a720', '-fno-semantic-interposition']
+          cpp_args = ['-O3', '-march=armv8.2-a+dotprod+fp16', '-mtune=cortex-a720', '-fno-semantic-interposition']
+          c_link_args = ['-Wl,--gc-sections', '-Wl,--icf=all']
+          cpp_link_args = ['-Wl,--gc-sections', '-Wl,--icf=all']
+          EOF
+          # Remove ccache wrapper since ccache is not installed
+          sed -i "s/'ccache', //g" android-aarch64.ini
+
+      - name: Configure and build Mesa Turnip
+        run: |
+          meson setup build mesa \
+            --cross-file android-aarch64.ini \
+            -Dbuildtype=release \
+            -Db_lto=true \
+            -Db_ndebug=true \
+            -Dplatforms=android \
+            -Dplatform-sdk-version=34 \
+            -Dandroid-stub=true \
+            -Dandroid-libbacktrace=disabled \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno \
+            -Dfreedreno-kmds=kgsl \
+            -Dvulkan-beta=true \
+            -Dglx=disabled \
+            -Degl=disabled \
+            -Dgles1=disabled \
+            -Dgles2=disabled \
+            -Dshared-glapi=disabled \
+            -Dmicrosoft-clc=disabled \
+            -Dvalgrind=disabled \
+            -Dlibunwind=disabled
+          ninja -C build src/freedreno/vulkan/libvulkan_freedreno.so
+
+      - name: Package AdrenoTools driver zip
+        run: |
+          MESA_TAG="${{ inputs.mesa_tag || 'mesa-26.3.1' }}"
+          TOOLCHAIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p pkg
+          cp build/src/freedreno/vulkan/libvulkan_freedreno.so pkg/vulkan.ad07xx.so
+          "${TOOLCHAIN}/llvm-strip" --strip-unneeded pkg/vulkan.ad07xx.so
+          patchelf --set-soname vulkan.ad07xx.so pkg/vulkan.ad07xx.so
+
+          cat > pkg/meta.json <<EOF
+          {
+            "schemaVersion": 1,
+            "name": "Turnip Peridot TOTK (${MESA_TAG})",
+            "description": "Custom SM8635/Adreno735 build (${MESA_TAG} git-${MESA_HASH}) with ARMv8.2-a+dotprod+fp16 + Cortex-A720 + ThinLTO for Peanuts Native & Zelda TOTK",
+            "author": "huyinayena-commits",
+            "packageVersion": "1.0.0",
+            "vendor": "Mesa",
+            "driverVersion": "${MESA_TAG} (git-${MESA_HASH})",
+            "minApi": 34,
+            "libraryName": "vulkan.ad07xx.so"
+          }
+          EOF
+
+          OUT_ZIP="turnip-peridot-adreno735-totk-${MESA_TAG}.zip"
+          (cd pkg && zip -9 "../${OUT_ZIP}" meta.json vulkan.ad07xx.so)
+          echo "OUT_ZIP=${OUT_ZIP}" >> "$GITHUB_ENV"
+          ls -lh "${OUT_ZIP}"
+
+      - name: Upload driver zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.OUT_ZIP }}
+          path: ${{ env.OUT_ZIP }}
+          retention-days: 30
