@@ -1,17 +1,8 @@
-From 0000000000000000000000000000000000000002 Mon Sep 17 00:00:00 2001
-From: octavia-23 <akshatyadav237@gmail.com>
-Date: Wed, 21 Oct 2026 01:14:27 +0530
-Subject: [PATCH 2/2] freedreno/ir3: cap outstanding sy batches to 6 on 4-SP A7xx GPUs
-
----
- src/freedreno/ir3/ir3_sched.c | 9 ++++++++-
- 1 file changed, 8 insertions(+), 1 deletion(-)
-
 diff --git a/src/freedreno/ir3/ir3_sched.c b/src/freedreno/ir3/ir3_sched.c
-index 3f7bb6f..c8e4d12 100644
+index 3f7bb6f..e1c41c6 100644
 --- a/src/freedreno/ir3/ir3_sched.c
 +++ b/src/freedreno/ir3/ir3_sched.c
-@@ -670,7 +670,14 @@ should_defer(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr)
+@@ -670,7 +670,15 @@ should_defer(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr)
      * and prevents unacceptably large increases in register pressure from too
      * many outstanding texture instructions.
      */
@@ -28,5 +19,3 @@ index 3f7bb6f..c8e4d12 100644
        return true;
  
     if (ctx->ss_index - ctx->first_outstanding_ss_index >= 8 && is_ss_producer(instr))
--- 
-2.43.0
