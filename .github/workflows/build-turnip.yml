@@ -77,6 +77,8 @@ jobs:
           [built-in options]
           c_args = ['-I${SYSROOT}/usr/include', '-O3', '-march=armv8.2-a+dotprod+fp16', '-mtune=cortex-a720']
           cpp_args = ['-I${SYSROOT}/usr/include', '-O3', '-march=armv8.2-a+dotprod+fp16', '-mtune=cortex-a720']
+          c_link_args = ['-static-libstdc++', '-Wl,--gc-sections']
+          cpp_link_args = ['-static-libstdc++', '-Wl,--gc-sections']
 
           [properties]
           sys_root = '${SYSROOT}'
